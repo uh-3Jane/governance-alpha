@@ -1,0 +1,143 @@
+"""Generate markdown and JSON reports from extracted alpha."""
+
+import json
+from datetime import datetime
+from pathlib import Path
+
+from config import ARTIFACTS_DIR
+
+IMPACT_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
+IMPACT_EMOJI = {"HIGH": "!!!", "MEDIUM": "!!", "LOW": "!"}
+
+
+def _relative_date(date_str: str) -> str:
+    """Convert a YYYY-MM-DD date string to a relative label like '2 days ago'."""
+    if not date_str:
+        return ""
+    try:
+        dt = datetime.strptime(date_str[:10], "%Y-%m-%d")
+        delta = datetime.now() - dt
+        days = delta.days
+        if days == 0:
+            return "today"
+        if days == 1:
+            return "1 day ago"
+        if days < 7:
+            return f"{days} days ago"
+        weeks = days // 7
+        if weeks == 1:
+            return "1 week ago"
+        if days < 30:
+            return f"{weeks} weeks ago"
+        months = days // 30
+        if months == 1:
+            return "1 month ago"
+        return f"{months} months ago"
+    except (ValueError, TypeError):
+        return date_str
+
+
+def generate_report(alpha_data: dict[str, list[dict]], days: int) -> tuple[Path, Path]:
+    """
+    Generate markdown and JSON reports from alpha data.
+    Returns (markdown_path, json_path).
+    """
+    ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+    date_str = datetime.now().strftime("%Y-%m-%d")
+
+    # Flatten and sort all items by impact
+    all_items = []
+    for protocol, items in alpha_data.items():
+        for item in items:
+            item["protocol"] = protocol
+            all_items.append(item)
+    all_items.sort(key=lambda x: IMPACT_ORDER.get(x.get("impact", "LOW"), 2))
+
+    # Generate markdown
+    md = _build_markdown(alpha_data, all_items, days, date_str)
+    md_path = ARTIFACTS_DIR / f"governance-alpha-{date_str}.md"
+    md_path.write_text(md)
+
+    # Generate JSON
+    json_data = {
+        "generated_at": datetime.now().isoformat(),
+        "period_days": days,
+        "total_items": len(all_items),
+        "by_protocol": {
+            protocol: items for protocol, items in alpha_data.items()
+        },
+        "top_items": all_items[:10],
+    }
+    json_path = ARTIFACTS_DIR / f"governance-alpha-{date_str}.json"
+    json_path.write_text(json.dumps(json_data, indent=2))
+
+    return md_path, json_path
+
+
+def _build_markdown(
+    alpha_data: dict[str, list[dict]],
+    all_items: list[dict],
+    days: int,
+    date_str: str,
+) -> str:
+    lines = [
+        f"# DeFi Governance Alpha Report",
+        f"**Generated:** {date_str} | **Period:** Last {days} days",
+        f"**Protocols covered:** {', '.join(alpha_data.keys())}",
+        f"**Total alpha items:** {len(all_items)}",
+        "",
+    ]
+
+    # Executive summary -- top items across all protocols
+    high_items = [i for i in all_items if i.get("impact") == "HIGH"]
+    if high_items:
+        lines.append("---")
+        lines.append("")
+        lines.append("## Executive Summary -- HIGH Impact Items")
+        lines.append("")
+        for item in high_items:
+            rel = _relative_date(item.get("date", ""))
+            date_str_item = f" ({rel})" if rel else ""
+            lines.append(f"- **[{item['protocol']}]**{date_str_item} {item.get('headline', 'N/A')}")
+            lines.append(f"  - {item.get('summary', '')}")
+            lines.append(f"  - Status: {item.get('status', 'N/A')} | Type: {item.get('alpha_type', 'N/A')}")
+            lines.append(f"  - [Source]({item.get('source_url', '#')})")
+            lines.append("")
+
+    # Per-protocol sections
+    for protocol, items in alpha_data.items():
+        lines.append("---")
+        lines.append("")
+        lines.append(f"## {protocol}")
+        lines.append("")
+
+        if not items:
+            lines.append("*No significant governance alpha detected this period.*")
+            lines.append("")
+            continue
+
+        # Sort by impact within protocol
+        items_sorted = sorted(items, key=lambda x: IMPACT_ORDER.get(x.get("impact", "LOW"), 2))
+
+        for item in items_sorted:
+            impact = item.get("impact", "LOW")
+            marker = IMPACT_EMOJI.get(impact, "!")
+            lines.append(f"### {marker} {item.get('headline', 'N/A')}")
+            lines.append("")
+            rel = _relative_date(item.get("date", ""))
+            date_part = f" | **Posted:** {rel}" if rel else ""
+            lines.append(f"**Impact:** {impact} | **Type:** {item.get('alpha_type', 'N/A')} | **Status:** {item.get('status', 'N/A')}{date_part}")
+            lines.append("")
+            lines.append(item.get("summary", ""))
+            lines.append("")
+            source = item.get("source_url", "#")
+            topic_title = item.get("topic_title", "View on forum")
+            lines.append(f"Source: [{topic_title}]({source})")
+            lines.append("")
+
+    # Footer
+    lines.append("---")
+    lines.append("")
+    lines.append("*Generated by Governance Alpha Extractor (PoC)*")
+
+    return "\n".join(lines)
