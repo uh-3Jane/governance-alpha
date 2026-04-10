@@ -10,13 +10,6 @@ Built for [DeFiLlama](https://defillama.com).
 2. **Analyzes** topics through Claude to identify high-impact governance activity
 3. **Generates** structured reports (markdown + JSON) with impact ratings, status tracking, and source links
 
-## Quick start
-
-```bash
-export ANTHROPIC_API_KEY=sk-ant-...
-uv run --with requests --with anthropic python main.py --days 7
-```
-
 ## Usage
 
 ```bash
